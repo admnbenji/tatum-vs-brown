@@ -1,0 +1,433 @@
+---
+title: "Jayson Tatum vs. Jaylen Brown: The Effects of Differing Playstyles on Team Outcomes"
+author: "Ben Begin"
+format: pdf
+editor_options: 
+  chunk_output_type: console
+bibliography: BBreferences.bib
+csl: apa-annotated-bibliography.csl
+---
+
+# Introduction
+
+Evaluating individual contributions within championship-caliber basketball rosters presents a textbook sports analytics challenge, particularly when two franchise-level players, share the floor across multiple eras of NBA roster construction. This project aims to distinguish individual statistical efficiency from systemic value. Since their initial pairing together in Boston during the 2017-2018 NBA season, All-NBA forwards Jayson Tatum (JT) and Jaylen Brown (JB) have anchored one of the league’s most consistently successful franchises, culminating in the Celtics’ 2024 NBA Championship and sustained Eastern Conference contention. 
+
+Across nine seasons through their 2025-2026 run, despite their collective success, a persistent debate among analysts, media, and fans, particularly spiking during the current 2026-2027 NBA season, centers on how to properly quantify each player’s relative impact, weigh their contrasting on-court archetypes, overall offensive efficiency, and importance to team outcomes [@feldscher_2026]. Tatum’s high-volume scoring, rebounding, and facilitative playmaking, against Brown’s downhill, 1-on-1 scoring efficiency and two-way versatility. This creates a particularly complicated question influenced by overlapping positional roles, complementary skill sets, and dynamic usage rates. Traditional box score comparisons often fail to capture the nuances of the JT-JB dynamic by treating individual outputs in isolation from team performance. While surface-level metrics highlight Tatum’s higher volume scoring, rebounding, and playmaking responsibilities alongside Brown’s downhill scoring efficiency and two-way versatility, evaluating either player in isolation ignores how their performances interact with lineups, game context, and team results. 
+
+A natural, experiment-like situation emerged during the late 2024-2025 and 2025-2026 seasons following Jayson Tatum’s Achilles tendon tear, an event that forced Jaylen Brown into an extended primary-option role carrying Boston’s offense prior to the duo’s eventual separation (with Tatum remaining in Boston and Brown transitioning to Philadelphia) [@shams_2026]. 
+
+A rigorous, data-driven comparison requires moving beyond career averages to examine game-by-game efficiency across regular-season and playoffs, as well as how Boston’s point differential and win probability shift when either star experiences high or low efficiency outings, or misses games altogether. Analyzing both their shared appearances and this extended injury-induced isolation window provides a unique opportunity to separate individual scoring efficiency from systemic impact, offering numerical and statistical context for how each player's distinct playstyle translates to separate franchise environments.
+
+This study leverages historical NBA game logs and box score data to empirically evaluate the Tatum-Brown debate across their shared tenure with the Boston Celtics (2017-2026) [@moore_2026]. Specifically, this project investigates three core questions and corresponding hypotheses:
+
+1.  **How do Tatum and Brown compare across traditional and advanced efficiency metrics over regular-season and playoff play?**
+
+    - Brown demonstrates higher individual scoring efficiency and isolation production in shared minues, whereas Tatum exhibits a more facilitative distribution profile (higher assist rates and lower usage-to-output volatility).
+
+2.  **To what extent does each player’s individual production drive Boston’s win probability and net point differential?**
+
+    - Tatum exerts a stronger positive effect on team outcomes (such as team point differential, assist generation, and win probability) due to his playmaking gravity [@oliver_2004].
+
+3.  **How does each player’s performance profile (individual efficiency and load-bearing capabilities) change when operating as the primary offensive option in games where the other is absent?**
+
+    - When forced into an isolated primary-option role (such as Brown carrying the offense during Tatum's Achilles recovery), individual usage spikes but team net efficiency fluctuates depending on defensive attention.
+
+By integrating individual box scores with game outcomes, this analysis aims to replace this narrative-driven debate with statistical evidence and inform a concluding evaluation of how each player’s distinct playstyle fits their current roster environments in Boston and Philadelphia.
+
+# Methods
+
+## Data Acquisition and Filtering
+
+This analysis utilizes the Historical NBA Data and Player Box Scores dataset compiled by Eoin Moore on Kaggle, which aggregates game-by-game NBA records updated through the current season [@moore_2026]. Specifically, four relational tables from the repository are utilized:
+
+1.  PlayerStatistics.csv: individual traditional box scores
+
+2.  PlayerStatisticsExtended.csv: advanced game-level metrics available post-1996
+
+3.  TeamStatistics.csv: team box scores
+
+4.  Games.csv: game metadata, home/away designations, and final outcomes
+
+```{r}
+#| output: false
+
+require(tidyverse)
+require(lubridate)
+require(patchwork)
+require(ggrepel)
+require(GGally)
+require(FactoMineR)
+require(factoextra)
+
+Games <- read.csv("Games.csv")
+#PlayerStats <- read.csv("PlayerStatistics.csv") #dont need to load
+PlayerStatsExt <- read.csv("PlayerStatisticsExtended.csv")
+#TeamStats <- read.csv("TeamStatistics.csv") #dont need to load
+TeamStatsExt <- read.csv("TeamStatisticsExtended.csv")
+
+```
+
+Datasets were joined on unique game and player identifiers (`game_id` and `player_id`) and filtered to isolate all regular-season and playoff games involving the Celtics beginning with the 2017-2018 season, the first year both Jayson Tatum and Jaylen Brown appeared on the Celtics’ roster, through the conclusion of the 2025-2026 season. Prior to modeling, the dataset was filtered to group all instances into four categories where minutes played equaled zero or an associated null value: for both players, only Tatum, only Brown, or neither. All data wrangling, statistical modeling, and visualization were performed in R [@rcoreteam; @rstudio2024], utilizing the tidyverse suite of packages for data manipulation and ggplot2 for figure generation [@tidyverse].
+
+## Advanced Metrics and Lineup Conditions
+
+To evaluate both individual efficiency and team facilitation, this study supplemented raw box score variables (Points (PTS), Rebounds (REB), Assists (AST), Steals (STL), Blocks (BLK), Turnovers (TOV), and shooting splits (FG%, FTA)) with advanced metrics that include, several composite efficiency and contextual features. These include True Shooting Percentage TS% ($PTS/(2×(FGA+0.44×FTA))$), Assist-To-Turnover Ratio ($AST/TOV$), and defensive “stocks” ($STL+BLK$). To capture the structural shift caused by Tatum’s Achilles injury and other roster absences, each Celtics game has a factored indicator to classify the level of categorical availability: Both Active, Tatum Only, Brown Only (including the extended 2025-2026 season solo stretch), or Neither Active.
+
+```{r}
+#| code-overflow: wrap
+
+#Selecting for Celtics games
+BostonGames <- Games |> 
+  filter(hometeamName == "Celtics" | awayteamName == "Celtics") |> 
+  #turning date column into date format
+  mutate(gameDate = as.Date(gameDate)) |> 
+  #filtering for relevant games from regular season start 2017 to playoffs end 2026
+  filter(gameDate >= as.Date("2017-10-17") & gameDate <= as.Date("2026-06-13")) |> 
+  #filtering for only regular season and playoff games
+  filter(gameType %in% c("Regular Season", "Playoffs"))
+
+#Linking relevant games to team statistics  
+BostonStats <- TeamStatsExt |> 
+  filter(gameId %in% BostonGames$gameId, teamName == "Celtics") |> 
+  mutate(gameDate = as.Date(gameDateTimeEst))
+
+#Isolating Tatum and Brown player stats
+JT_JB_Stats <- PlayerStatsExt |> 
+  #filtering based on team and game criteria, as well as ensuring the correct players are selected
+  filter(gameId %in% BostonGames$gameId,
+         playerteamName == "Celtics",
+         paste(firstName, lastName) %in% c("Jayson Tatum", "Jaylen Brown")) |> 
+  mutate(numMinutes = as.numeric(numMinutes)) |> 
+  filter(!is.na(numMinutes) & numMinutes > 0) |> 
+  #abbreviating players for coding ease
+  mutate(playerTag = ifelse(lastName == "Tatum", "JT", "JB"),
+         gameDate = as.Date(gameDateTimeEst),
+         defensiveStocks = steals + blocks) |> 
+  select(firstName, lastName, playerTag, gameId, gameDate, gameType, gameLabel, seriesGameNumber, win, home, numMinutes, points, assists, reboundsTotal, fieldGoalsMade, fieldGoalsAttempted, fieldGoalsPercentage, threePointersMade, threePointersAttempted, threePointersPercentage, freeThrowsMade, freeThrowsAttempted, freeThrowsPercentage, steals, blocks,defensiveStocks, blocksAgainst, turnovers, plusMinusPoints, assistPercentage, assistToTurnoverRatio, assistRatio, teamTurnoverPercentage, trueShootingPercentage, possessions, percentTeamRebounds, percentTeamAssists, percentTeamPoints)
+
+#Pivoting JT_JB_Stats to have one row per game
+JT_JB_Wide <- JT_JB_Stats |> 
+  pivot_wider(names_from = playerTag,
+              values_from = -c(gameId, playerTag),
+              names_glue = "{playerTag}_{.value}")
+
+#Creating celtics master dataset
+CelticsMaster <- BostonGames |> 
+  select(gameId, gameDate, gameType, hometeamName, awayteamName, homeScore, awayScore, gameType, gameLabel, seriesGameNumber) |> 
+  left_join(BostonStats |> 
+              select(-any_of(c("gameDateTimeEst",
+                               "gameDate",
+                               "gameType", 
+                               "gameLabel", 
+                               "gameSubLabel", 
+                               "seriesGameNumber"))), 
+            by = "gameId") |> 
+  left_join(JT_JB_Wide, by = "gameId") |> 
+  #Making the availability factor for statistical tests
+  mutate(JT_active = !is.na(JT_numMinutes) & JT_numMinutes > 0,
+         JB_active = !is.na(JB_numMinutes) & JB_numMinutes > 0,
+         lineup_state = case_when(JT_active & JB_active ~ "Both Active",
+                                  JT_active & !JB_active ~ "Tatum Only",
+                                  !JT_active & JB_active ~ "Brown Only",
+                                  TRUE ~ "Neither Active"),
+         lineup_state = factor(lineup_state, 
+                               levels = c("Both Active", 
+                                          "Tatum Only", 
+                                          "Brown Only", 
+                                          "Neither Active")))
+
+
+```
+
+## Statistical Analysis
+
+The analytical workflow for this project was structured in two phases to evaluate individual performance and systemic impact separately, pooling regular-season and playoff games across 2017–2026. Phase one used paired two-sample $t$-tests to compare Jayson Tatum (JT) and Jaylen Brown (JB) on games played together (`Both Active`), followed by one-way multivariate analyses of variance (MANOVAs) comparing each player’s offensive box-score profile (`points`, `assists`, `turnovers`, `trueShootingPercentage`) between shared games and solo appearances (`Tatum Only` and `Brown Only`).
+
+### T-Tests
+```{r}
+#| output: false
+
+#Paired t-tests while both JT and JB active
+BothActiveGames <- CelticsMaster |> 
+  filter(lineup_state == "Both Active")
+
+t.test(BothActiveGames$JT_trueShootingPercentage,
+       BothActiveGames$JB_trueShootingPercentage, 
+       paired = TRUE)
+
+t.test(BothActiveGames$JT_assists, 
+       BothActiveGames$JB_assists, 
+       paired = TRUE)
+
+t.test(BothActiveGames$JT_assistToTurnoverRatio, 
+       BothActiveGames$JB_assistToTurnoverRatio, 
+       paired = TRUE)
+
+```
+
+### MANOVAs
+```{r}
+#| output: false
+#| code-overflow: wrap
+
+#MANOVA on JB (Both Active vs. Brown Only)
+JB_only <- CelticsMaster |> 
+  filter(lineup_state %in% c("Both Active", "Brown Only")) |> 
+  drop_na(JB_points, JB_assists, JB_turnovers, JB_trueShootingPercentage)
+
+JB_manova <- manova(cbind(JB_points, JB_assists, JB_turnovers, JB_trueShootingPercentage) ~ lineup_state, 
+                    data = JB_only)
+
+summary(JB_manova)
+summary.aov(JB_manova)
+
+#MANOVA on Tatum (Both Active vs. Tatum Only)
+JT_only <- CelticsMaster |> 
+  filter(lineup_state %in% c("Both Active", "Tatum Only")) |> 
+  drop_na(JT_points, JT_assists, JT_turnovers, JT_trueShootingPercentage)
+
+JT_manova <- manova(cbind(JT_points, JT_assists, JT_turnovers, JT_trueShootingPercentage) ~ lineup_state, 
+                    data = JT_only)
+
+summary(JT_manova)
+summary.aov(JT_manova)
+
+
+```
+
+Phase two used multiple linear regressions with standardized predictors ($z$-scores) to evaluate how each active player’s box-score metrics (`points`, `assists`, `reboundsTotal`, `turnovers`, `trueShootingPercentage`) predicted Boston’s net point differential (`plusMinusPoints`). A combined multiple logistic regression (`WinProb_glm`) then modeled binary game wins (`win`) across shared games using both players’ standardized points, assists, and true shooting percentage, while Principal Component Analysis (`FactoMineR::PCA` and `factoextra`) summarized game archetypes across stacked player-game rows with `player` and `lineup_state` as supplementary qualitative variables (`quali.sup`) [@factominer].
+
+### Linear Regression
+```{r}
+#| output: false
+
+#Standardized Parallel Linear Regressions for Point Differential
+JT_lm <- lm(plusMinusPoints ~ scale(JT_points) + scale(JT_assists) + scale(JT_reboundsTotal) +
+              scale(JT_turnovers) + scale(JT_trueShootingPercentage),
+            data = CelticsMaster |>  filter(JT_active == TRUE))
+
+JB_lm <- lm(plusMinusPoints ~ scale(JB_points) + scale(JB_assists) + scale(JB_reboundsTotal) +
+              scale(JB_turnovers) + scale(JB_trueShootingPercentage),
+            data = CelticsMaster |>  filter(JB_active == TRUE))
+
+summary(JT_lm)
+summary(JB_lm)
+
+```
+
+### Logistic Regression
+```{r}
+#| output: false
+#| code-overflow: wrap
+
+#Combined Logistic Regression for Win Probability (Shared Games)
+WinProb_glm <- glm(win ~ scale(JT_points) + scale(JT_assists) + scale(JT_trueShootingPercentage) + 
+                     scale(JB_points) + scale(JB_assists) + scale(JB_trueShootingPercentage),
+                   data = BothActiveGames, family = 'binomial')
+
+summary(WinProb_glm)
+
+```
+
+
+### Principal Component Analysis
+```{r}
+#| output: false
+#| code-overflow: wrap
+
+#Creating PCA_input object
+#stacking JT and JB rows from CelticsMaster
+PCA_input <- bind_rows(CelticsMaster |>
+                         filter(JT_active) |> 
+                         transmute(gameId, player = "JT", lineup_state, gameType,
+                                   PTS = JT_points, 
+                                   AST = JT_assists, 
+                                   REB = JT_reboundsTotal,
+                                   TOV = JT_turnovers, 
+                                   STL = JT_steals, 
+                                   BLK = JT_blocks,
+                                   TS_pct = JT_trueShootingPercentage, 
+                                   PTS_share = JT_percentTeamPoints, 
+                                   AST_share = JT_percentTeamAssists),
+                       CelticsMaster |> 
+                         filter(JB_active) |> 
+                         transmute(gameId, player = "JB", lineup_state, gameType,
+                                   PTS = JB_points, 
+                                   AST = JB_assists, 
+                                   REB = JB_reboundsTotal,
+                                   TOV = JB_turnovers, 
+                                   STL = JB_steals, 
+                                   BLK = JB_blocks,
+                                   TS_pct = JB_trueShootingPercentage, 
+                                   PTS_share = JB_percentTeamPoints, 
+                                   AST_share = JB_percentTeamAssists)) |>  
+  drop_na() |> 
+  mutate(player = as.factor(player))
+
+#Running PCA for player metric comparison
+PCA_result <- PCA(PCA_input |> select(player, 
+                                      lineup_state, 
+                                      PTS, 
+                                      TOV, 
+                                      STL, 
+                                      BLK, 
+                                      TS_pct, 
+                                      PTS_share, 
+                                      AST_share), 
+                  scale.unit = TRUE,
+                  quali.sup = c(1, 2),
+                  graph = FALSE)
+
+summary(PCA_result)
+```
+
+
+
+# Results
+### $t$-Test
+
+| Player | Assists ($M \pm SD$) | Assist-to-Turnover Ratio ($M \pm SD$) | True Shooting % ($M \pm SD$) |
+|-----------------|-----------------|-------------------|-------------------|
+| **Jayson Tatum** | $4.08 \pm 2.58$ | $1.77 \pm 1.75$ | $0.57 \pm 0.14$ |
+| **Jaylen Brown** | $2.85 \pm 2.02$ | $1.22 \pm 1.23$ | $0.57 \pm 0.15$ |
+ : Jayson Tatum vs. Jaylen Brown in Shared Games
+
+### MANOVAs
+
+| Lineup State | Games ($n$) | Points ($M \pm SD$) | Assists ($M \pm SD$) | Turnovers ($M \pm SD$) | True Shooting % ($M \pm SD$) |
+|------------|------------|------------|------------|------------|------------|
+| **Both Active** | 615 | $23.1 \pm 9.29$ | $4.08 \pm 2.58$ | $2.43 \pm 1.70$ | $0.575 \pm 0.143$ |
+| **Tatum Only** | 108 | $26.5 \pm 8.75$ | $4.02 \pm 2.43$ | $2.66 \pm 1.68$ | $0.579 \pm 0.117$ |
+ : Jayson Tatum Perfomance by Lineup State
+
+
+| Lineup State | Games ($n$) | Points ($M \pm SD$) | Assists ($M \pm SD$) | Turnovers ($M \pm SD$) | True Shooting % ($M \pm SD$) |
+|------------|------------|------------|------------|------------|------------|
+| **Both Active** | 615 | $20.6 \pm 8.18$ | $2.85 \pm 2.02$ | $2.32 \pm 1.58$ | $0.568 \pm 0.146$ |
+| **Brown Only** | 101 | $28.3 \pm 7.60$ | $4.68 \pm 2.79$ | $3.58 \pm 1.79$ | $0.586 \pm 0.117$ |
+ : Jaylen Brown Performance by Lineup State
+
+| Metric | Jayson Tatum (`Both Active` vs. `Tatum Only`, $n = 723$) | Jaylen Brown (`Both Active` vs. `Brown Only`, $n = 716$) |
+|------------------------|------------------------|------------------------|
+| **Pillai’s Trace** | **0.028** ($F(4, 718) = 5.18, p = .0004$) | **0.185** ($F(4, 711) = 40.30, p < .001$) |
+| **Points (**$F$-test) | $F(1, 721) = 12.04, p = .0006$ *(Significant)* | $F(1, 714) = 77.44, p < .001$ *(Significant)* |
+| **Assists (**$F$-test) | $F(1, 721) = 0.05, p = .819$ *(No change)* | $F(1, 714) = 63.23, p < .001$ *(Significant)* |
+| **Turnovers (**$F$-test) | $F(1, 721) = 1.59, p = .207$ *(No change)* | $F(1, 714) = 53.73, p < .001$ *(Significant)* |
+| **True Shooting % (**$F$-test) | $F(1, 721) = 0.10, p = .747$ *(No change)* | $F(1, 714) = 1.45, p = .229$ *(No change)* |
+ : Side-by-Side Comparison
+
+### Linear Regressions
+
+| Standardized Predictor (+1 SD) | JT Model ($\beta$, $SE$, $p$) | JB Model ($\beta$, $SE$, $p$) |
+|------------------------|------------------------|------------------------|
+| **Intercept** | $6.01$ ($0.49$, $p < .001$) | $5.78$ ($0.52$, $p < .001$) |
+| **True Shooting %** | $+5.16$ ($0.64$, $p < .001$) | $+4.01$ ($0.65$, $p < .001$) |
+| **Turnovers** | $-3.00$ ($0.51$, $p < .001$) | $-2.59$ ($0.55$, $p < .001$) |
+| **Assists** | $+2.28$ ($0.53$, $p < .001$) | $+1.87$ ($0.55$, $p < .001$) |
+| **Rebounds (Total)** | $+0.95$ ($0.55$, $p = .084$) | $+0.35$ ($0.57$, $p = .537$) |
+| **Points** | $-0.98$ ($0.69$, $p = .157$) | $-0.01$ ($0.70$, $p = .990$) |
+ : Predicting Celtics Point Differential
+ 
+### Logistic Regression
+
+| Standardized Predictor (+1 SD) | Log-Odds ($b$) | $SE$ | $z$ | $p$ | Odds Ratio ($\text{OR}$) | 95% CI ($\text{OR}$) |
+|-----------|-----------|-----------|-----------|-----------|-----------|-----------|
+| **Intercept** | $0.718$ | $0.092$ | $7.80$ | $< .001$ | $2.05$ | $[1.71, 2.46]$ |
+| **JT TS%** | $+0.630$ | $0.132$ | $4.79$ | $< .001$ | $1.88$ | $[1.45, 2.43]$ |
+| **JB TS%** | $+0.410$ | $0.124$ | $3.31$ | $< .001$ | $1.51$ | $[1.18, 1.92]$ |
+| **JB AST** | $+0.232$ | $0.100$ | $2.32$ | $.020$ | $1.26$ | $[1.04, 1.53]$ |
+| **JT AST** | $+0.128$ | $0.101$ | $1.27$ | $.206$ | $1.14$ | $[0.93, 1.39]$ |
+| **JT PTS** | $+0.015$ | $0.136$ | $0.11$ | $.915$ | $1.01$ | $[0.78, 1.32]$ |
+| **JB PTS** | $-0.126$ | $0.130$ | $-0.97$ | $.331$ | $0.88$ | $[0.68, 1.14]$ |
+ : Predicting Boston Celtics Win Probability
+
+### Principal Component Analysis
+```{r}
+#| echo: false
+#| warning: false
+#| label: scree-plot
+#| fig-cap: "Prinicipal Component Contributions."
+
+#Scree plot
+fviz_eig(PCA_result, addlabels = TRUE, main = "")
+
+```
+
+```{r}
+#| echo: false
+#| label: PCA-biplot
+#| fig-cap: "Principal Component Analysis of Player Metrics."
+
+
+#Biplot
+fviz_pca_biplot(PCA_result,
+                geom.ind = "point",
+                habillage = PCA_input$player,
+                addEllipses = TRUE,
+                ellipse.type = "norm",
+                col.var = "black",
+                repel = TRUE,
+                title = "") +
+  theme_classic()
+```
+
+```{r}
+#| echo: false
+#| label: correlation-matrix
+#| fig-cap: "Correlation Matrix of Offensive Metrics."
+
+#correlation matrix graph
+ggpairs(PCA_input,
+        columns = c("PTS", "AST", "REB", "TOV", "TS_pct", "AST_share"),
+        aes(color = player, alpha = 0.45),
+        upper = list(continuous = wrap("cor", size = 3)),
+        lower = list(continuous = wrap("points", alpha = 0.3, size = 0.8)),
+        diag  = list(continuous = wrap("densityDiag", alpha = 0.5))) +
+  theme_classic()
+```
+
+The primary theme for PC1 is scoring volume and efficiency.
+The primary theme for PC2 is creation load (AST & TOV).
+The primary theme for PC3 is Defensive disruption (STL & BLK).
+
+# Discussion
+
+### Player Statistics (t-Tests)
+
+Paired-samples $t$-tests across 615 shared games indicated that Jayson Tatum recorded significantly more assists per game than Jaylen Brown ($M_{\text{diff}} = 1.23$, 95% CI $[1.00, 1.45]$, $t(614) = 10.85$, $p < .001$), as well as a higher assist-to-turnover ratio ($M_{\text{diff}} = 0.54$, 95% CI $[0.38, 0.71]$, $t(614) = 6.61$, $p < .001$). Conversely, there was no statistically significant difference in true shooting percentage between Tatum and Brown during shared appearances ($M_{\text{diff}} = 0.01$, 95% CI $[-0.01, 0.02]$, $t(614) = 0.80$, $p = .426$).
+
+### Lineup Availability (MANOVAs)
+
+Separate one-way multivariate analyses of variance (MANOVAs) were conducted to evaluate how Jayson Tatum’s ($n = 723$: `Both Active`, $n = 615$; `Tatum Only`, $n = 108$) and Jaylen Brown’s ($n = 716$: `Both Active`, $n = 615$; `Brown Only`, $n = 101$) four-variable offensive profiles comprised of points, assists, turnovers, and true shooting percentage, shifted between shared and solo lineup states. Both multivariate tests reached statistical significance, but the magnitude and source of variation differed sharply between the two players.
+
+For Jayson Tatum, lineup availability had a statistically significant yet small multivariate effect on his offensive profile (Pillai’s Trace $= .028$, $p = .0004$). Follow-up ANOVAs showed that this shift was driven exclusively by scoring volume (`JT_points`), which increased in `Tatum Only` games compared to `Both Active` games ($26.5 \pm 8.75$ vs. $23.1 \pm 9.29$), $p = .0006$. Conversely, Tatum’s assists ($4.02 \pm 2.43$ vs. $4.08 \pm 2.58$, $p = .819$), turnovers ($2.66 \pm 1.68$ vs. $2.43 \pm 1.70$, $p = .207$), and true shooting percentage ($0.579 \pm 0.117$ vs. $0.575 \pm 0.143$, $p = .747$) remained statistically unchanged when Brown was absent, reflecting a co-star independent, scorer/facilitator play-style anchored as Boston’s primary offensive hub even in shared appearances.
+
+In contrast, Jaylen Brown exhibited a pronounced shift across lineup states, Pillai’s Trace $= .185$, $p < .001$, an effect size roughly 6.6 times larger than Tatum’s. Follow-up ANOVAs revealed significant increases during `Brown Only` games relative to `Both Active` games in points ($28.3 \pm 7.60$ vs. $20.6 \pm 8.18$, $p < .001$), assists ($4.68 \pm 2.79$ vs. $2.85 \pm 2.02$, $p < .001$), and turnovers ($3.58 \pm 1.79$ vs. $2.32 \pm 1.58$, $p < .001$), while true shooting percentage remained stable ($0.586 \pm 0.117$ vs. $0.568 \pm 0.146$, $p = .229$). Rather than just scaling up his scoring in isolation, Brown absorbed some playmaking and ball-handling duties while Tatum was out without sacrificing his own shooting efficiency.
+
+Together, these MANOVAs clarify how each player’s archetype is displayed across separate franchise contexts. Tatum’s offensive structure remains consistent and self-contained regardless of JB's availability, whereas Brown demonstrates scalability, expanding into higher scoring and playmaking volume ($+7.7\text{ PPG}$, $+1.83\text{ APG}$) while maintaining shooting efficiency when tasked with bearing a larger offensive load.
+
+### Box Score Metrics (Linear Models)
+
+Two parallel multiple linear regressions were created to evaluate how standardized box-score metrics ($z$-scores) for Jayson Tatum ($n = 723$ games) and Jaylen Brown ($n = 716$ games) independently predicted the Boston Celtics' team point differential (`plusMinusPoints`). Both models were statistically significant, although Tatum’s individual box-score profile accounted for a greater proportion of variance in team scoring margin ($R^2 = .156$, $F(5, 717) = 26.47$, $p < .001$) than Brown’s ($R^2 = .112$, $F(5, 710) = 17.90$, $p < .001$).
+
+Across both models, scoring efficiency, playmaking, and ball security emerged as the primary drivers of team point differential, but raw scoring volume showed no independent effect once efficiency and passing were held constant. In Tatum's model, true shooting percentage was the strongest positive predictor ($\beta = 5.16$, $SE = 0.64$, $t = 8.02$, $p < .001$), followed by assists ($\beta = 2.28$, $SE = 0.53$, $t = 4.30$, $p < .001$), while turnovers exerted a substantial negative effect ($\beta = -3.00$, $SE = 0.51$, $t = -5.94$, $p < .001$). Total rebounds had a marginal (but borderline insignificant) positive trend ($\beta = 0.95$, $SE = 0.55$, $t = 1.73$, $p = .084$), and raw points were not statistically significant ($\beta = -0.98$, $SE = 0.69$, $t = -1.42$, $p = .157$).
+
+A parallel pattern was observed in the Brown model, with slightly smaller magnitudes across key predictors. True shooting percentage again served as the largest positive contributor to team point differential ($\beta = 4.01$, $SE = 0.65$, $t = 6.16$, $p < .001$), alongside a significant positive effect for assists ($\beta = 1.87$, $SE = 0.55$, $t = 3.40$, $p < .001$) and a significant negative effect for turnovers ($\beta = -2.59$, $SE = 0.55$, $t = -4.74$, $p < .001$). Neither total rebounds ($\beta = 0.35$, $SE = 0.57$, $t = 0.62$, $p = .537$) nor raw points ($\beta = -0.01$, $SE = 0.70$, $t = -0.01$, $p = .990$) significantly predicted team point differential. Together, these models show that both players increase Boston’s scoring margin primarily through shot efficiency and high-assist, low-turnover possession management rather than unadjusted point totals, with Tatum’s overall statistical profile explaining roughly 4.4 percentage points more variance in team outcomes.
+
+### Win Probability (Logistic Regression)
+
+A multiple logistic regression was performed across all 615 shared appearances (`BothActiveGames`) to evaluate the effects of Jayson Tatum’s and Jaylen Brown’s standardized points, assists, and true shooting percentage on Boston Celtics win probability (`WinProb_glm`). The overall model was statistically significant compared to the null model, ($p < .001$, $\text{AIC} = 736.15$), predicting a baseline win probability of $67.2\%$ at the mean predictor values. Shooting efficiency for both players emerged as the primary driver of victory. A 1 standard deviation increase in JT's true shooting percentage increased the odds of winning by $88\%$ ($\beta = 0.63$, $SE = 0.13$, $z = 4.79$, $p < .001$, $\text{OR} = 1.88$, 95% CI $[1.45, 2.43]$), while a 1 standard deviation increase in JB’s true shooting percentage increased win odds by $51\%$ ($\beta = 0.41$, $SE = 0.12$, $z = 3.31$, $p < .001$, $\text{OR} = 1.51$, 95% CI $[1.18, 1.92]$). Additionally, JB’s assists significantly increased win odds ($\beta = 0.23$, $SE = 0.10$, $z = 2.32$, $p = .020$, $\text{OR} = 1.26$, 95% CI $[1.04, 1.53]$). Whereas JT’s assists ($\beta = 0.13$, $p = .206$), his points ($\beta = 0.01$, $p = .915$), and JB’s points ($\beta = -0.13$, $p = .331$) did not independently predict game outcomes.
+
+### Facilitator vs. Scorer (Principal Component Analysis)
+
+Principal component analysis of the seven standardized game-level box-score variables extracted three components with eigenvalues greater than 1.0 (PC1 = 2.42, PC2 = 1.19, PC3 = 1.04) accounting for 66.37% of total variance. PC1 (34.55% of variance) represents scoring volume and efficiency, defined by `PTS` ($r = .930$, contribution = 35.74%), `PTS_share` ($r = .921$, contribution = 35.10%), and `TS_pct` ($r = .767$, contribution = 24.34%). PC2 (17.01% of variance) represents on-ball creation and turnover load, defined primarily by `AST_share` ($r = .735$, contribution = 45.43%) and `TOV` ($r = .699$, contribution = 40.98%), with a smaller negative correlation on `TS_pct` ($r = -.326$). PC3 (14.81% of variance) captures defensive disruption, driven by `STL` ($r = .719$, contribution = 49.81%) and `BLK` ($r = .668$, contribution = 43.07%). Jayson Tatum (JT) sits slightly higher than Jaylen Brown (JB) across all three components (PC1 (0.124 vs. -0.126), PC2 (0.090 vs. -0.091), and PC3 (0.080 vs. -0.081)) demonstrating greater overall statistical volume, assist share, and defensive activity when averaged across games. Across lineup states, Both Active games sit lower on PC (-0.131) and PC2 (-0.070) as usage is shared, whereas Tatum Only shifts upward on PC1 (0.529) and Brown Only shifts strongly upward on both PC1 (1.027) and PC2 (0.694) with a negative shift on PC3 (-0.246). This pattern matches with the earlier MANOVA and regression findings; when Brown plays without Tatum, his scoring output and creation/turnover load both increase substantially, whereas efficiency and playmaking, rather than raw scoring alone, remain central to the Celtics' point differential.
+
+### Conclusions and Limitations
+
+Across the models run in this study, hypothesis 1 is partially supported, Tatum generated more assists and a higher assist-to-turnover ratio in shared games ($p < .001$), but Brown did not exhibit higher true shooting percentage than Tatum in shared appearances ($p = .426$). Hypothesis 2 is also nuanced, true shooting percentage for both JT and JB, Brown’s assists, and Brown's low turnovers, in the linear models were major contributors for point differential and win probability, while raw points were non-significant once efficiency and playmaking were controlled for. Hypothesis 3 is supported for Brown, whose scoring, assists, and turnovers rose markedly in `Brown Only` games while true shooting held steady ($p = .229$), whereas Tatum’s profile changed modestly (`Pillai’s Trace` $= .028$) and centered on scoring volume (`JT_points`).
+
+This study also has some important limitations to mention which include, reliance on game-level box scores rather than possession-level tracking or clutch splits, unmodeled team/opponent/lineup covariates, (purposefully) duplicated rows for `Both Active` games in the PCA, and inferred translation of Celtics game profiles to broader Boston and Philadelphia roster contexts. While no analysis is perfect, the broader trends that pique interest are useful to synthesize a proper perspective on the JT and JB dynamic.
+
+View the code in my [GitHub repo](https://github.com/admnbenji/tatum-vs-brown.git).
+
+# Bibliography
